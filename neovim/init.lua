@@ -118,7 +118,6 @@ vim.opt.statusline = '%{%v:lua.status_line()%}'
 if vim.g.load_plugins == 1 then
     local gh = function(x) return 'https://github.com/' .. x end
     vim.pack.add({
-        gh('airblade/vim-gitgutter'),
         gh('foosoft/vim-argwrap'),
         gh('junegunn/fzf'),
         gh('junegunn/fzf.vim'),
@@ -134,8 +133,6 @@ if vim.g.load_plugins == 1 then
             src = gh('nvim-treesitter/nvim-treesitter'),
             version = 'main',
         },
-        gh('Mofiqul/vscode.nvim'),
-        gh('rebelot/kanagawa.nvim'),
     })
 
     -- vim-fugitive
@@ -167,13 +164,6 @@ if vim.g.load_plugins == 1 then
     vim.keymap.set('n', '<leader>cf', "<cmd>call CocAction('doQuickfix')<cr>", {silent = true})
     vim.keymap.set('n', '<c-s>', '<cmd>CocList symbols<cr>')
     vim.keymap.set('n', '<c-space>', '<cmd>CocList outline<cr>')
-
-    -- vim-gitgutter
-    vim.g.gitgutter_sign_priority = 5
-    vim.g.gitgutter_sign_added = '┃'
-    vim.g.gitgutter_sign_modified = '╏'
-    vim.g.gitgutter_sign_modified_removed = '╏'
-    vim.g.gitgutter_sign_removed = '┇'
 end
 
 -- Load project vimrc files (no-op if not defined)
