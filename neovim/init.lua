@@ -50,11 +50,22 @@ vim.api.nvim_create_autocmd('FileType', {
     command = 'setl spell tw=120 fo+=aw fo-=c',
 })
 
+-- Format options for directory buffers
+vim.api.nvim_create_autocmd('FileType', {
+    pattern = 'directory',
+    nested = true,
+    command = 'setl nonu',
+})
+
+-- Enable treesitter for all FileTypes
+vim.api.nvim_create_autocmd('FileType', {
+  callback = function() pcall(vim.treesitter.start) end,
+})
+
 -- Add more filetypes
 vim.filetype.add{
     extension = {
         envrc = 'bash',
-        hlsl = 'hlsl',
     },
 }
 
