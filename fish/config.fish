@@ -21,43 +21,51 @@ set COLOR_GIT_STAGED brgreen
 
 function fish_prompt
     # Capture last status
-    set last_status "$status"
+    set -l last_status $status
+
+    # Some containers don't set USER
+    set -q USER; or set -g USER (whoami)
 
     # Set host name/box name
-    set box_name "$(hostname)"
+    set -l box_name $hostname
     if set -q CONTAINER_ID
         set box_name "$box_name($CONTAINER_ID)"
     end
 
     # Output a nice little box with username, host, and pwd
     set_color "$COLOR_BORDER"; echo -n '[ '
-    set_color "$COLOR_USER"; echo -n "$(whoami)"
+    set_color "$COLOR_USER"; echo -n "$USER"
     set_color "$COLOR_HOST"; echo -n "@$box_name:"
     set_color "$COLOR_PWD"; echo -n "$(prompt_pwd)"
     set_color "$COLOR_BORDER"; echo -n ' ]'
 
-    # Get the current branch we're on, if we're in a git repo
-    if type -q git; and git in-worktree
-        set -l git_branch "$(git rev-parse --abbrev-ref HEAD)"
-        # Output git branch, or HEAD if detached
-        set_color "$COLOR_BORDER"; echo -n '['
-        if [ "$git_branch" = HEAD ]
-            set_color "$COLOR_GIT_NOBRANCH"; echo -n HEAD
-        else
-            set_color "$COLOR_GIT_BRANCH"; echo -n "$git_branch"
-        end
+    # Get the branch and change counts with a single git call
+    if type -q git
+        set -l git_status (command git --no-optional-locks status --porcelain=v2 --branch \
+            --no-ahead-behind --untracked-files=no 2>/dev/null)
+        if test (count $git_status) -gt 0
+            set -l git_branch (string replace -fr '^# branch\.head ' '' -- $git_status)
+            set -l unstaged_changes (count (string match -r '^(?:[12] .[^.]|u )' -- $git_status))
+            set -l staged_changes (count (string match -r '^(?:[12] [^.]|u )' -- $git_status))
 
-        # Output number unstaged and staged changes
-        set -l unstaged_changes "$(git diff --name-only | uniq | wc -l | tr -d ' ')"
-        set -l staged_changes "$(git diff --name-only --staged | wc -l | tr -d ' ')"
-        if [ "$unstaged_changes" -ne 0 ]
-            set_color "$COLOR_GIT_UNSTAGED"; echo -n " ~$unstaged_changes"
-        end
-        if [ "$staged_changes" -ne 0 ]
-            set_color "$COLOR_GIT_STAGED"; echo -n " ✔$staged_changes"
-        end
+            # Output git branch, or HEAD if detached
+            set_color "$COLOR_BORDER"; echo -n '['
+            if test "$git_branch" = '(detached)'
+                set_color "$COLOR_GIT_NOBRANCH"; echo -n HEAD
+            else
+                set_color "$COLOR_GIT_BRANCH"; echo -n "$git_branch"
+            end
 
-        set_color "$COLOR_BORDER"; echo -n ']'
+            # Output number unstaged and staged changes
+            if test "$unstaged_changes" -ne 0
+                set_color "$COLOR_GIT_UNSTAGED"; echo -n " ~$unstaged_changes"
+            end
+            if test "$staged_changes" -ne 0
+                set_color "$COLOR_GIT_STAGED"; echo -n " ✔$staged_changes"
+            end
+
+            set_color "$COLOR_BORDER"; echo -n ']'
+        end
     end
 
     # Print last status if error
