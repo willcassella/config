@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-set -eou pipefail
-
-if [ -z "${DISPLAY:-}" ]; then
-    export DISPLAY=:0
-fi
-exec xclip -out -selection clipboard
