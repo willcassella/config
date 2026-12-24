@@ -27,7 +27,7 @@ vim.opt.cursorline = true -- Highlight cursor line
 vim.opt.shada = "!,'1000,<50,s10,h"
 
 -- Use ripgrep (with smart case and vcs ignore) as the grep provider
-if vim.fn.executable('rg') then
+if vim.fn.executable('rg') == 1 then
     vim.opt.grepprg = 'rg --vimgrep --smart-case'
 end
 
