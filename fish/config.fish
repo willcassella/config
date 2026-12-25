@@ -18,6 +18,7 @@ set COLOR_GIT_BRANCH brwhite
 set COLOR_GIT_NOBRANCH "$COLOR_ERROR"
 set COLOR_GIT_UNSTAGED bryellow
 set COLOR_GIT_STAGED brgreen
+set COLOR_GIT_UNTRACKED brcyan
 
 function fish_prompt
     # Capture last status
@@ -42,11 +43,12 @@ function fish_prompt
     # Get the branch and change counts with a single git call
     if type -q git
         set -l git_status (command git --no-optional-locks status --porcelain=v2 --branch \
-            --no-ahead-behind --untracked-files=no 2>/dev/null)
+            --no-ahead-behind --untracked-files=normal 2>/dev/null)
         if test (count $git_status) -gt 0
             set -l git_branch (string replace -fr '^# branch\.head ' '' -- $git_status)
             set -l unstaged_changes (count (string match -r '^(?:[12] .[^.]|u )' -- $git_status))
             set -l staged_changes (count (string match -r '^(?:[12] [^.]|u )' -- $git_status))
+            set -l untracked_files (count (string match -r '^\? ' -- $git_status))
 
             # Output git branch, or HEAD if detached
             set_color "$COLOR_BORDER"; echo -n '['
@@ -56,12 +58,15 @@ function fish_prompt
                 set_color "$COLOR_GIT_BRANCH"; echo -n "$git_branch"
             end
 
-            # Output number unstaged and staged changes
+            # Output number of unstaged changes, staged changes, and untracked files
             if test "$unstaged_changes" -ne 0
                 set_color "$COLOR_GIT_UNSTAGED"; echo -n " ~$unstaged_changes"
             end
             if test "$staged_changes" -ne 0
                 set_color "$COLOR_GIT_STAGED"; echo -n " ✔$staged_changes"
+            end
+            if test "$untracked_files" -ne 0
+                set_color "$COLOR_GIT_UNTRACKED"; echo -n " ?$untracked_files"
             end
 
             set_color "$COLOR_BORDER"; echo -n ']'
