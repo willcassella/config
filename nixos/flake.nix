@@ -40,6 +40,17 @@
 
             environment.variables.EDITOR = "nvim";
 
+            environment.etc."xdg/nvim/init.lua".text = ''
+              local shared = vim.fn.expand('~/config/neovim')
+              if vim.uv.fs_stat(shared) then
+                  vim.g.load_plugins = 1
+                  vim.opt.runtimepath:prepend(shared)
+                  dofile(shared .. '/init.lua')
+                  vim.cmd.colorscheme('retrobox')
+                  vim.env.BAT_THEME = 'gruvbox-dark'
+              end
+            '';
+
             programs.git = {
               enable = true;
               config = {
