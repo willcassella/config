@@ -19,6 +19,7 @@ set COLOR_GIT_NOBRANCH "$COLOR_ERROR"
 set COLOR_GIT_UNSTAGED bryellow
 set COLOR_GIT_STAGED brgreen
 set COLOR_GIT_UNTRACKED brcyan
+set COLOR_GIT_UPSTREAM brmagenta
 
 function fish_prompt
     # Capture last status
@@ -43,7 +44,7 @@ function fish_prompt
     # Get the branch and change counts with a single git call
     if type -q git
         set -l git_status (command git --no-optional-locks status --porcelain=v2 --branch \
-            --no-ahead-behind --untracked-files=normal 2>/dev/null)
+            --untracked-files=normal 2>/dev/null)
         if test (count $git_status) -gt 0
             set -l git_branch (string replace -fr '^# branch\.head ' '' -- $git_status)
             set -l unstaged_changes (count (string match -r '^(?:[12] .[^.]|u )' -- $git_status))
@@ -56,6 +57,12 @@ function fish_prompt
                 set_color "$COLOR_GIT_NOBRANCH"; echo -n HEAD
             else
                 set_color "$COLOR_GIT_BRANCH"; echo -n "$git_branch"
+            end
+
+            # Output commits behind/ahead of upstream (absent if there's no upstream)
+            set -l ahead_behind (string match -rg '^# branch\.ab \+(\d+) -(\d+)$' -- $git_status)
+            if test (count $ahead_behind) -eq 2; and test "$ahead_behind" != '0 0'
+                set_color "$COLOR_GIT_UPSTREAM"; echo -n " $ahead_behind[2]↓$ahead_behind[1]↑"
             end
 
             # Output number of unstaged changes, staged changes, and untracked files
