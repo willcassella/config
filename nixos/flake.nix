@@ -30,7 +30,6 @@
 
               # Neovim plugins
               pkgs.fzf
-              pkgs.nodejs # coc.nvim
               unstable.tree-sitter
 
               # Scripts in ~/config

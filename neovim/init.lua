@@ -22,6 +22,8 @@ vim.opt.listchars = {leadmultispace = '·---', tab = '>-', trail = '~'}
 vim.opt.completeopt:remove{'preview'}
 vim.opt.completeopt:append{'menuone'}
 vim.opt.cursorline = true -- Highlight cursor line
+vim.opt.autocomplete = true
+vim.opt.completeopt:append{'fuzzy', 'noselect'}
 
 -- Increase history limit
 vim.opt.shada = "!,'1000,<50,s10,h"
@@ -129,13 +131,10 @@ vim.opt.statusline = '%{%v:lua.status_line()%}'
 if vim.g.load_plugins == 1 then
     local gh = function(x) return 'https://github.com/' .. x end
     vim.pack.add({
+        gh('neovim/nvim-lspconfig'),
         gh('foosoft/vim-argwrap'),
         gh('junegunn/fzf'),
         gh('junegunn/fzf.vim'),
-        {
-            src = gh('neoclide/coc.nvim'),
-            version = 'release',
-        },
         gh('tpope/vim-fugitive'),
         gh('tpope/vim-repeat'),
         gh('tpope/vim-surround'),
@@ -160,21 +159,65 @@ if vim.g.load_plugins == 1 then
     -- vim-argwrap
     vim.keymap.set('n', '<leader>*', '<cmd>ArgWrap<cr>', {silent = true})
 
-    -- coc.nvim
-    table.insert(status_line_parts.left, '%{coc#status()}')
-    vim.api.nvim_create_autocmd('User', {
-        pattern = 'CocStatusChange,CocDiagnosticChange',
-        nested = true,
-        command = 'redrawstatus',
+    -- LSP (server definitions come from nvim-lspconfig)
+    vim.lsp.enable{'clangd', 'rust_analyzer'}
+    vim.lsp.inlay_hint.enable()
+    vim.diagnostic.config{
+        severity_sort = true,
+        virtual_text = {current_line = true},
+    }
+    table.insert(status_line_parts.left, '%{%v:lua.vim.diagnostic.status()%}')
+    table.insert(status_line_parts.left, '%{g:lsp_progress}')
+    vim.g.lsp_progress = ''
+    vim.api.nvim_create_autocmd('LspProgress', {
+        callback = function(e)
+            local value = e.data.params.value
+            local percent = value.percentage and (' %d%%'):format(value.percentage) or ''
+            vim.g.lsp_progress = value.kind ~= 'end' and (value.title or '') .. percent or ''
+            vim.cmd.redrawstatus()
+        end,
     })
-    vim.keymap.set('n', '[e', '<plug>(coc-diagnostic-prev)', {remap = true, silent = true})
-    vim.keymap.set('n', ']e', '<plug>(coc-diagnostic-next)', {remap = true, silent = true})
-    vim.keymap.set('n', 'gd', '<plug>(coc-definition)', {remap = true, silent = true})
-    vim.keymap.set('n', 'gr', '<plug>(coc-references)', {remap = true, silent = true})
-    vim.keymap.set('n', 'gh', "<cmd>call CocAction('doHover')<cr>", {silent = true})
-    vim.keymap.set('n', '<leader>cf', "<cmd>call CocAction('doQuickfix')<cr>", {silent = true})
-    vim.keymap.set('n', '<c-s>', '<cmd>CocList symbols<cr>')
-    vim.keymap.set('n', '<c-space>', '<cmd>CocList outline<cr>')
+
+    -- Complete as you type, from the language server (if any) and open buffers
+    vim.api.nvim_create_autocmd('LspAttach', {
+        callback = function(e)
+            local client = vim.lsp.get_client_by_id(e.data.client_id)
+            if client and client:supports_method('textDocument/completion') then
+                vim.lsp.completion.enable(true, client.id, e.buf, {autotrigger = true})
+                vim.bo[e.buf].complete = 'o,' .. vim.go.complete
+            end
+        end,
+    })
+
+    -- Fuzzy-find through a list of LSP locations
+    local function fzf_locations(list)
+        local source = vim.iter(list.items):map(function(item)
+            return table.concat({item.filename, item.lnum, item.col, (item.text:gsub('%s+', ' '))}, '\t')
+        end):totable()
+        local spec = vim.fn['fzf#vim#with_preview']{
+            source = source,
+            placeholder = '{1}:{2}',
+            options = {'--delimiter', '\t', '--with-nth', '4..', '--prompt', list.title .. '> '},
+        }
+        spec.sink = function(line)
+            local file, lnum, col = unpack(vim.split(line, '\t'))
+            vim.cmd("normal! m'")
+            vim.cmd.edit(vim.fn.fnameescape(file))
+            vim.api.nvim_win_set_cursor(0, {tonumber(lnum), tonumber(col) - 1})
+        end
+        vim.fn['fzf#run'](vim.fn['fzf#wrap'](spec))
+    end
+
+    vim.keymap.set('n', '[e', function() vim.diagnostic.jump{count = -vim.v.count1} end)
+    vim.keymap.set('n', ']e', function() vim.diagnostic.jump{count = vim.v.count1} end)
+    vim.keymap.set('n', 'gd', function() vim.lsp.buf.definition() end)
+    vim.keymap.set('n', 'gr', function() vim.lsp.buf.references() end)
+    vim.keymap.set('n', 'gh', function() vim.lsp.buf.hover() end)
+    vim.keymap.set('n', '<leader>cf', function()
+        vim.lsp.buf.code_action{context = {only = {'quickfix'}}, apply = true}
+    end)
+    vim.keymap.set('n', '<c-s>', function() vim.lsp.buf.workspace_symbol(nil, {on_list = fzf_locations}) end)
+    vim.keymap.set('n', '<c-space>', function() vim.lsp.buf.document_symbol{on_list = fzf_locations} end)
 end
 
 -- Load project vimrc files (no-op if not defined)

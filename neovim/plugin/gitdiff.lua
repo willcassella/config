@@ -8,7 +8,7 @@ local base = {} ---@type table<integer, string?> index contents, by buffer
 
 local signs = {
   add = { '┃', 'Added' },
-  change = { '┃', 'Changed' },
+  change = { '╏', 'Changed' },
   delete = { '▁', 'Removed' }, -- lines deleted below this one
   topdelete = { '▔', 'Removed' }, -- lines deleted above line 1
 }
