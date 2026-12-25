@@ -27,7 +27,7 @@
               (unstable.neovim.override { viAlias = true; vimAlias = true; })
               pkgs.gcc # Rust linker, treesitter parsers
               pkgs.ripgrep
-              pkgs.ghostty.terminfo # xterm-ghostty, for connecting from the Mac
+              pkgs.ghostty.terminfo
 
               # Neovim plugins
               pkgs.fzf
