@@ -3,9 +3,7 @@ set -eou pipefail
 
 # Inspired by https://datagrok.org/git/git-serve/
 
-# 9418 is the standard git port, DEFAULT_GIT_PORT is the environment
-# variable used internally by git-daemon.
-# Using `PORT` variable just for printing purposes.
+# 9418 is the standard git port
 PORT="${DEFAULT_GIT_PORT:-9418}"
 echo "Now serving on port $PORT, set DEFAULT_GIT_PORT to change"
 
@@ -36,4 +34,4 @@ fi
 
 # Run base command with additional arguments (if any) added at the end.
 # `${args[@]+"${args[@]}"}` avoids treating `args` as unset when empty because bash sucks.
-exec git daemon --base-path=. --export-all --reuseaddr --informative-errors --verbose ${args[@]+"${args[@]}"}
+exec git daemon --port="$PORT" --base-path=. --export-all --reuseaddr --informative-errors --verbose ${args[@]+"${args[@]}"}

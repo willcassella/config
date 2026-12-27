@@ -6,11 +6,12 @@ if [ -z "${1:-}" ]; then
     DIR="$(pwd)"
 elif [ -f "$1" ]; then
     # If a file path was given, get parent directory of the realpath of $1, as it may be a symlink
-    DIR="$(realpath "$1" | xargs dirname)"
+    DIR="$(dirname "$(realpath "$1")")"
 elif [ -d "$1" ]; then
     DIR="$1"
 else
+    echo "Error: $1 is not a file or directory" >&2
     exit 1
 fi
 
-exec env -C "$DIR" git rev-parse --show-toplevel
+exec git -C "$DIR" rev-parse --show-toplevel

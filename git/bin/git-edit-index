@@ -4,6 +4,7 @@
 # dependencies = []
 # ///
 import os
+import shlex
 import sys
 import subprocess as cmd
 from pathlib import Path
@@ -15,38 +16,63 @@ class FileInfo:
         self.id = id
         self.mode = mode
 
-def get_file_info(path: Path) -> FileInfo | None:
-    out = cmd.run(['git', 'ls-files', '--error-unmatch', '--format', '%(objecttype):%(objectmode):%(objectname)', '--', path], stdin=cmd.DEVNULL, capture_output=True)
+def fail(message: str):
+    print(f"Error: {message}", file=sys.stderr)
+    exit(1)
+
+def git_output(*args) -> str:
+    out = cmd.run(['git', *args], stdin=cmd.DEVNULL, stdout=cmd.PIPE)
     if out.returncode != 0:
+        exit(1) # git already printed the error
+    return os.fsdecode(out.stdout)
+
+def get_repo_path(arg: str, root: Path) -> Path:
+    """Convert a path argument to one relative to the repository root, which is what the index uses."""
+    path = Path(arg)
+    if path.is_dir():
+        fail(f"{arg} is not a file")
+
+    # Don't resolve the file itself, since it may be a symlink
+    path = path.parent.resolve() / path.name
+    if not path.is_relative_to(root):
+        fail(f"{arg} is outside the repository")
+    return path.relative_to(root)
+
+def get_file_info(path: Path) -> FileInfo | None:
+    if git_output('--literal-pathspecs', 'ls-files', '--unmerged', '--', path):
+        fail(f"{path} has merge conflicts")
+
+    out = git_output('--literal-pathspecs', 'ls-files', '-z', '--format', '%(objectmode):%(objectname):%(path)', '--', path)
+    if not out:
         return None
 
-    type, mode, id = (x.strip() for x in out.stdout.decode().split(':'))
+    mode, id, found_path = out.split('\0')[0].split(':', 2)
 
-    if type != 'blob':
-        print(f"Error: {path} is not a file", file=sys.stderr)
-        exit(1)
+    # A directory matches the files inside it
+    if found_path != str(path):
+        fail(f"{path} is not a file")
 
     if mode != '100755' and mode != '100644':
-        print(f"Error: {path} is not a regular file", file=sys.stderr)
-        exit(1)
+        fail(f"{path} is not a regular file")
 
     return FileInfo(path, id, mode)
 
 def read_git_file(file: FileInfo, out) -> None:
-    cmd.run(['git', 'cat-file', '--filters', f"--path={file.path}", file.id], check=True, stdin=cmd.DEVNULL, stdout=out, stderr=cmd.DEVNULL)
+    cmd.run(['git', 'cat-file', '--filters', f"--path={file.path}", file.id], check=True, stdin=cmd.DEVNULL, stdout=out)
 
-def edit_file(editor: str, file: Path) -> None:
-    cmd.run(f"{editor} {file}", shell=True, check=True)
+def edit_file(editor: str, file: Path, cwd: str) -> None:
+    out = cmd.run(f"{editor} {shlex.quote(str(file))}", shell=True, cwd=cwd)
+    if out.returncode != 0:
+        fail("editor failed, nothing staged")
 
 def write_git_file(file: Path, index_path: Path, mode: str) -> FileInfo:
-    out = cmd.run(['git', 'hash-object', '-w', '-t', 'blob', f"--path={index_path}", '--', file], check=True, capture_output=True)
-    id = out.stdout.decode().strip()
+    id = git_output('hash-object', '-w', '-t', 'blob', f"--path={index_path}", '--', file).strip()
     return FileInfo(index_path, id, mode)
 
 def stage_file(file: FileInfo) -> None:
-    cmd.run(['git', 'update-index', '--add', '--cacheinfo', f"{file.mode},{file.id},{file.path}"], check=True)
+    git_output('update-index', '--add', '--cacheinfo', f"{file.mode},{file.id},{file.path}")
 
-def edit_indexed_file(editor: str, path: Path):
+def edit_indexed_file(editor: str, path: Path, editor_cwd: str):
     file_info = get_file_info(path)
 
     with tempfile.NamedTemporaryFile(suffix=''.join(path.suffixes), delete_on_close=False) as temp:
@@ -56,9 +82,13 @@ def edit_indexed_file(editor: str, path: Path):
         temp.close()
         temp_path = Path(temp.name)
 
-        # Invoke the editor and update file_info
-        edit_file(editor, temp_path)
-        file_info = write_git_file(temp_path, path, file_info and file_info.mode or '100644')
+        edit_file(editor, temp_path, editor_cwd)
+
+        # Don't create an empty file, the path was probably mistyped
+        if not file_info and temp_path.stat().st_size == 0:
+            fail(f"{path} is not in the index and was left empty, nothing staged")
+
+        file_info = write_git_file(temp_path, path, file_info.mode if file_info else '100644')
 
     # Update the index with the new file
     stage_file(file_info)
@@ -67,6 +97,14 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         print("Usage: git edit-index PATH", file=sys.stderr)
         exit(1)
-    editor = os.environ.get("EDITOR", "vim")
-    path = Path(sys.argv[1])
-    edit_indexed_file(editor, path)
+
+    # Respects $GIT_EDITOR, core.editor, $VISUAL, and $EDITOR
+    editor = git_output('var', 'GIT_EDITOR').strip()
+    root = Path(git_output('rev-parse', '--show-toplevel').removesuffix('\n')).resolve()
+    path = get_repo_path(sys.argv[1], root)
+
+    # Git reads some paths relative to the current directory and others relative
+    # to the root, so run it from the root to make them the same
+    cwd = os.getcwd()
+    os.chdir(root)
+    edit_indexed_file(editor, path, cwd)
