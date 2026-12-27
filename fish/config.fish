@@ -11,7 +11,6 @@ end
 
 set COLOR_BORDER brgreen
 set COLOR_USER brgreen
-set COLOR_HOST brgreen
 set COLOR_PWD brwhite
 set COLOR_ERROR ff3f3f
 set COLOR_GIT_BRANCH brwhite
@@ -20,6 +19,36 @@ set COLOR_GIT_UNSTAGED bryellow
 set COLOR_GIT_STAGED brgreen
 set COLOR_GIT_UNTRACKED brcyan
 set COLOR_GIT_UPSTREAM brmagenta
+
+# Pick a color for a host by hashing its name to a hue. Lightness is fixed (in
+# OKLCH, so it's perceptually even across hues) to contrast with the background:
+# light text by default, dark text if fish detects a light terminal theme.
+function host_color -a name theme
+    set -l L 0.78
+    set -l C 0.13
+    if test "$theme" = light
+        set L 0.48
+        set C 0.12
+    end
+
+    # cksum is POSIX, so every OS agrees on the result
+    set -l hash (printf %s "$name" | cksum | string split -f1 ' ')
+    set -l a (math "$C * cos($hash % 360 * pi / 180)")
+    set -l b (math "$C * sin($hash % 360 * pi / 180)")
+
+    # OKLab -> linear RGB -> sRGB
+    set -l l (math "($L + 0.3963377774 * $a + 0.2158037573 * $b) ^ 3")
+    set -l m (math "($L - 0.1055613458 * $a - 0.0638541728 * $b) ^ 3")
+    set -l s (math "($L - 0.0894841775 * $a - 1.2914855480 * $b) ^ 3")
+    for channel in \
+        "4.0767416621 * $l - 3.3077115913 * $m + 0.2309699292 * $s" \
+        "-1.2684380046 * $l + 2.6097574011 * $m - 0.3413193965 * $s" \
+        "-0.0041960863 * $l - 0.7034186147 * $m + 1.7076147010 * $s"
+        # The linear part of the sRGB curve only matters near black, so skip it
+        set -l value (math "max(0, min(1, $channel))")
+        printf %02x (math "round(255 * max(0, 1.055 * $value ^ (1 / 2.4) - 0.055))")
+    end
+end
 
 function fish_prompt
     # Capture last status
@@ -32,6 +61,14 @@ function fish_prompt
     set -l box_name $hostname
     if set -q CONTAINER_ID
         set box_name "$box_name($CONTAINER_ID)"
+    end
+
+    # Only recompute the host color if the name or terminal theme changed
+    set -l host_color_key "$box_name $fish_terminal_color_theme"
+    if test "$host_color_key" != "$HOST_COLOR_KEY"
+        set -g HOST_COLOR_KEY "$host_color_key"
+        # Drop the domain, since macOS can add or remove '.local'
+        set -g COLOR_HOST (host_color (string replace -r '\.[^(]*' '' -- "$box_name") "$fish_terminal_color_theme")
     end
 
     # Output a nice little box with username, host, and pwd
