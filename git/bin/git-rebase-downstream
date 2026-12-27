@@ -3,50 +3,185 @@
 # requires-python = ">=3.14"
 # dependencies = []
 # ///
+# Rebases every branch tracking the given one, then the branches tracking those, and so on.
+# Inspired by `git rebase-update` from Chromium's depot_tools.
 import subprocess as cmd
 import sys
+from pathlib import Path
+
+LOG_FORMAT = "--format=    %h %s (%ar)"
+
+class Stop(Exception):
+    pass
+
+def fail(message: str):
+    print(f"Error: {message}", file=sys.stderr)
+    exit(1)
+
+def say(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+def git(*args: str) -> str:
+    out = cmd.run(["git", *args], stdout=cmd.PIPE, text=True)
+    if out.returncode != 0:
+        fail(f"git {args[0]} returned {out.returncode}")
+    return out.stdout.rstrip("\n")
+
+def try_git(*args: str) -> str:
+    """Like git(), but returns an empty string on failure"""
+    out = cmd.run(["git", *args], stdout=cmd.PIPE, stderr=cmd.DEVNULL, text=True)
+    return out.stdout.rstrip("\n") if out.returncode == 0 else ""
 
 def is_ancestor_of(upstream: str, downstream: str) -> bool:
     out = cmd.run(["git", "merge-base", "--is-ancestor", upstream, downstream])
-    if out.returncode == 0:
-        return True
-    elif out.returncode != 1:
-        print(f"git merge-base --is-ancestor {upstream} {downstream} returned {out.returncode}", file=sys.stderr)
-        exit(1)
-    return False
+    if out.returncode > 1:
+        fail(f"git merge-base --is-ancestor {upstream} {downstream} returned {out.returncode}")
+    return out.returncode == 0
 
-def rebase_downstream(upstream: str) -> None:
-    # Iterate over the refs tracking this branch
-    out = cmd.run(["git", "for-each-ref", "refs/heads", "--format=%(refname:short):%(upstream:short)"], check=True, capture_output=True)
-    for branch, branch_upstream in (x.decode().split(':') for x in out.stdout.splitlines()):
-        if branch_upstream != upstream:
-            continue
+def is_rebasing() -> bool:
+    return any(Path(git("rev-parse", "--git-path", d)).exists() for d in ("rebase-merge", "rebase-apply"))
 
-        # If this branch is marked dormant, skip it
-        out = cmd.run(["git", "config", "get", "--type=bool", "--default=false", f"branch.{branch}.dormant"], check=True, capture_output=True)
-        if out.stdout.decode().strip() == "true":
-            continue
+def is_dormant(branch: str) -> bool:
+    return git("config", "get", "--type=bool", "--default=false", f"branch.{branch}.dormant") == "true"
 
-        # If this branch is not up to date, try rebasing it.
-        if is_ancestor_of(upstream, branch):
-            print(f"{branch} up to date", file=sys.stderr)
+def get_downstream(upstream: str) -> list[tuple[str, str]]:
+    """Returns the name and worktree path (if any) of each non-dormant branch tracking upstream"""
+    out = git("for-each-ref", "refs/heads", "--format=%(refname:short)%09%(upstream:short)%09%(worktreepath)")
+    refs = (line.split("\t", 2) for line in out.splitlines())
+    return [(branch, worktree) for branch, up, worktree in refs if up == upstream and not is_dormant(branch)]
+
+# Before rebasing a branch, its old tip is saved as the fork point of each branch
+# based on it, in branch.<name>.base. That way they can still be rebased correctly
+# by a later run, if this one gets interrupted by a conflict.
+
+def clear_base(branch: str) -> None:
+    for key in ("base", "base-upstream"):
+        try_git("config", "unset", "--all", f"branch.{branch}.{key}")
+
+def save_bases(upstream: str) -> None:
+    tip = git("rev-parse", f"refs/heads/{upstream}")
+    for branch, _ in get_downstream(upstream):
+        if is_ancestor_of(tip, branch):
+            git("config", "set", "--all", f"branch.{branch}.base", tip)
+            git("config", "set", "--all", f"branch.{branch}.base-upstream", upstream)
         else:
-            print(f"Rebasing {branch}...", file=sys.stderr)
-            out = cmd.run(["git", "rebase", "--fork-point", upstream, branch])
+            clear_base(branch)
+
+def get_saved_base(upstream: str, branch: str) -> str | None:
+    base = try_git("config", "get", f"branch.{branch}.base")
+    if not base or try_git("config", "get", f"branch.{branch}.base-upstream") != upstream:
+        return None
+    if not try_git("rev-parse", "--verify", f"{base}^{{commit}}") or not is_ancestor_of(base, branch):
+        return None
+
+    # Only trust it if upstream really was rebased from there. If that rebase was
+    # aborted, commits may have been moved between the branches since.
+    log = [line.split(" ", 1) for line in try_git("reflog", "show", "--format=%H %gs", upstream, "--").splitlines()]
+    for (_, action), (previous, _) in zip(log, log[1:]):
+        if previous == base and action.startswith("rebase") and "(finish)" in action:
+            return base
+    return None
+
+def choose_base(upstream: str, branch: str) -> str | None:
+    """Returns the commit that branch's own commits start after, or None to skip the branch"""
+    if base := get_saved_base(upstream, branch):
+        return base
+
+    merge_base = try_git("merge-base", upstream, branch)
+    if not merge_base:
+        say(f"{branch}: has no history in common with {upstream}")
+        return None
+    fork_point = try_git("merge-base", "--fork-point", upstream, branch)
+    if not fork_point:
+        return merge_base
+
+    # Commits that used to be on upstream, except those it still has an equivalent of.
+    # They may have been amended, or moved to this branch. Git can't tell which.
+    dropped = git("log", "--cherry-pick", "--right-only", "--no-merges", LOG_FORMAT, f"{upstream}...{fork_point}")
+    if not dropped:
+        return fork_point
+
+    say(f"\n{branch}: these commits used to be on {upstream}, but aren't anymore:")
+    say(dropped)
+    say(f"  Only on {branch} (always kept):")
+    say(git("log", LOG_FORMAT, f"{fork_point}..{branch}") or "    (none)")
+    if not sys.stdin.isatty():
+        say("  Run from a terminal to choose whether to drop or keep them")
+        return None
+
+    say("  [d]rop them   if you amended or removed them on purpose")
+    say(f"  [k]eep them   if they belong to {branch}")
+    say("  [s]kip        leave this branch and its children alone")
+    say("  [q]uit        stop here")
+    while True:
+        match input("Drop, keep, skip, or quit? ").strip().lower():
+            case "d" | "drop":
+                return fork_point
+            case "k" | "keep":
+                return merge_base
+            case "s" | "skip":
+                return None
+            case "q" | "quit":
+                raise Stop
+
+def rebase_downstream(upstream: str, seen: set[str]) -> None:
+    current_worktree = git("rev-parse", "--show-toplevel")
+    for branch, worktree in get_downstream(upstream):
+        if branch in seen:
+            say(f"{branch}: skipped, its upstreams form a loop")
+            continue
+        if worktree and worktree != current_worktree:
+            say(f"{branch}: skipped, checked out in {worktree}")
+            continue
+
+        # If this branch is not up to date, try rebasing it
+        if is_ancestor_of(upstream, branch):
+            say(f"{branch}: up to date")
+        else:
+            base = choose_base(upstream, branch)
+            if base is None:
+                say(f"{branch}: skipped")
+                continue
+
+            save_bases(branch)
+            out = cmd.run(["git", "rebase", "--quiet", "--onto", upstream, base, branch])
             if out.returncode != 0:
-                exit(1)
+                raise Stop
+            say(f"{branch}: rebased onto {upstream}")
+        clear_base(branch)
 
         # Rebase the descendants of this branch
-        rebase_downstream(branch)
+        rebase_downstream(branch, seen | {branch})
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         print("Usage: git rebase-downstream REF", file=sys.stderr)
         exit(1)
 
+    if is_rebasing():
+        fail("a rebase is already in progress")
+
     # Get the symbolic name of the ref
-    out = cmd.run(["git", "rev-parse", "--symbolic", sys.argv[1]], check=True, capture_output=True)
-    upstream = out.stdout.decode().strip()
+    upstream = git("rev-parse", "--abbrev-ref", "--verify", sys.argv[1])
+    if not upstream or upstream == "HEAD":
+        fail(f"{sys.argv[1]} is not a branch")
+
+    start_branch = try_git("symbolic-ref", "--quiet", "--short", "HEAD")
+    start = [start_branch] if start_branch else ["--detach", git("rev-parse", "HEAD")]
 
     # Rebase all downstream refs
-    rebase_downstream(upstream)
+    stopped = False
+    try:
+        rebase_downstream(upstream, {upstream})
+    except (Stop, EOFError, KeyboardInterrupt):
+        stopped = True
+
+    # Stay put if there's something to fix, otherwise go back to where we started
+    if is_rebasing():
+        say("\nRebase stopped. Fix it and run `git rebase --continue`, then run this to do the rest:")
+        say(f"  git rebase-downstream {upstream}")
+        exit(1)
+    git("switch", "--quiet", *start)
+    if stopped:
+        say("Stopped")
+        exit(1)
